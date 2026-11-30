@@ -51,6 +51,8 @@
   --shadow: 0 12px 30px #00000018;
 }
 
+html { scrollbar-gutter: stable; }
+@supports not (scrollbar-gutter: stable) { html { overflow-y: scroll; } }
 body { margin: 0; background: var(--bg); color: var(--text); }
 button, select { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: .55; }
