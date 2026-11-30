@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { filterImages, filterFindings, severityTotals } from '../src/inventory.js';
+import { filterImages, filterFindings, filterComponents, severityTotals } from '../src/inventory.js';
 
 const images = [
   {
@@ -29,6 +29,22 @@ test('findings search matches CVE, package, or image while respecting severity a
   assert.equal(filterFindings(images, 'CVE-2024-5678', 'All', 'Open').length, 0);
   assert.equal(filterFindings(images, 'alpine:3.20', 'High', 'Fixed')[0].imageTag, '3.20');
   assert.deepEqual(filterFindings(images, '', 'All', 'All').map((finding) => finding.severity), ['Critical', 'High']);
+});
+
+test('component filtering searches names, versions, and licenses and sorts vulnerable first', () => {
+  const component = (name, version, licenses, openFindings) => ({
+    name, version, purl: '', supplier: '', licenses, openFindings,
+  });
+  const components = [
+    component('zlib', '1.2.11', ['Zlib'], 0),
+    component('openssl', '3.0.0', ['Apache-2.0'], 2),
+    component('agent', '1.0', [], 0),
+  ];
+  assert.deepEqual(filterComponents(components, '', 'All').map((c) => c.name), ['openssl', 'agent', 'zlib']);
+  assert.deepEqual(filterComponents(components, 'APACHE', 'All').map((c) => c.name), ['openssl']);
+  assert.deepEqual(filterComponents(components, '1.2', 'All').map((c) => c.name), ['zlib']);
+  assert.deepEqual(filterComponents(components, '', 'Vulnerable').map((c) => c.name), ['openssl']);
+  assert.deepEqual(filterComponents(components, '', 'No license').map((c) => c.name), ['agent']);
 });
 
 test('severity totals use active breakdowns rather than counting fixed history', () => {

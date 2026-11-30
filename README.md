@@ -29,8 +29,10 @@ No actual container scan is performed. Default CVEs, packages, and remediation v
 |   |   |-- errors.js
 |   |   |-- dashboard.js
 |   |   |-- scan.js
+|   |   |-- sbom.js
 |   |   `-- models/
 |   |       |-- ContainerImage.js
+|   |       |-- SbomComponent.js
 |   |       `-- VulnerabilityFinding.js
 |   `-- test/
 |       `-- api.test.js
@@ -42,6 +44,7 @@ No actual container scan is performed. Default CVEs, packages, and remediation v
     |-- src/
     |   |-- main.jsx
     |   |-- App.jsx
+    |   |-- Sbom.jsx
     |   |-- api.js
     |   |-- inventory.js
     |   `-- styles.css
@@ -132,8 +135,10 @@ so no frontend `.env` is required locally. Both servers bind to loopback by defa
 Use "Run New Scan", enter an image name and tag, and submit; the inventory and summary reload
 after the scan is saved. Existing image/tag pairs are rescanned without creating duplicates.
 
-The navigation switches between overview, image inventory, findings, and Help. Search and filters work against
+The navigation switches between overview, image inventory, findings, SBOM, and Help. Search and filters work against
 the loaded inventory; the findings view defaults to Open and can show Fixed history.
+The SBOM tab shows an image's components with licenses and open findings, filters by vulnerable or
+unlicensed components, and exports the image's bill of materials as CycloneDX JSON.
 The sun/moon button switches between pastel light and dark themes for the current session.
 API errors appear explicitly, and failed refreshes retain the previous data with a warning.
 The Refresh button reloads external changes; this MVP does not poll or use WebSockets.
@@ -169,6 +174,16 @@ For a separate API origin, configure the backend `CLIENT_ORIGIN` to the actual f
 
 A finding is uniquely identified by image, CVE, package, installed version, and report target.
 The same CVE in different packages/layers/versions remains a distinct finding. Severity is Critical, High, Medium, or Low.
+
+### SbomComponent
+
+`image` (ObjectId reference), `name`, `version`, `type` (a CycloneDX component type), `purl`, `supplier`,
+`licenses` (strings: SPDX ids, names, or expressions), and timestamps. A component is uniquely identified by
+image, name, version, and purl. `ContainerImage.sbomGeneratedAt` records when its components were last replaced;
+it is `null` for images that have no SBOM yet.
+
+A component is **vulnerable** when an open finding for the same image has the same package name and installed
+version. Matching is exact and deliberately simple; it does not interpret purls or version ranges.
 
 ## API contract
 
@@ -231,8 +246,9 @@ To ingest a supported Trivy-shaped snapshot:
 }
 ```
 
-Response (HTTP 200): `{ "image": <saved image>, "scannedAt": <ISO date>, "simulated": true|false, "openFindings": <number> }`.
+Response (HTTP 200): `{ "image": <saved image>, "scannedAt": <ISO date>, "simulated": true|false, "openFindings": <number>, "sbomComponents": <number|null> }`.
 `simulated: false` only means a report was supplied; it does **not** attest that a real scanner produced it.
+`sbomComponents` is the number of components stored, or `null` when the SBOM was left unchanged.
 
 Each submitted report is a **complete snapshot** of that image/tag, not an incremental update.
 Absent findings become Fixed; present findings become Open, including recurring findings.
@@ -252,16 +268,61 @@ UNKNOWN severities return 422 instead of silently discarding findings. Each find
 `FixedVersion` is optional. Additional Trivy metadata is ignored. Conflicting duplicates return 422.
 Reports are limited to 1 MB, 100 targets, and 2,000 findings per target. Do not submit partial/failed scans as clean snapshots.
 
+### SBOM (software bill of materials)
+
+A simulated scan (no `report`) also generates a synthetic SBOM of eight components, three of which match the
+synthetic findings. To import your own, add a CycloneDX 1.x document as `sbom`; only `bomFormat`, `specVersion`,
+and `components` (`type`, `name`, and optionally `version`, `purl`, `supplier.name`, `licenses`) are read:
+
+```json
+{
+  "imageName": "alpine",
+  "tag": "3.20",
+  "report": { "Results": [] },
+  "sbom": {
+    "bomFormat": "CycloneDX",
+    "specVersion": "1.5",
+    "components": [
+      {
+        "type": "library", "name": "openssl", "version": "3.0.0",
+        "purl": "pkg:apk/alpine/openssl@3.0.0",
+        "licenses": [{ "license": { "id": "Apache-2.0" } }]
+      }
+    ]
+  }
+}
+```
+
+A supplied SBOM is a complete snapshot: it **replaces** the image's components, in the same transaction as the
+findings, so a failed write leaves both untouched. A scan whose `report` has no `sbom` keeps the existing components.
+Exact duplicates collapse; the same identity with different details returns 422 (`CONFLICTING_COMPONENTS`).
+Limited to 5,000 components. Anything outside the fields above is ignored.
+
+- `GET /api/sbom/summary` returns `totalComponents`, `uniqueComponents`, `imagesWithSbom`, `vulnerableComponents`,
+  `componentsWithoutLicense`, `licenseCount`, and the five most common `topLicenses` (`{ license, count }`).
+- `GET /api/images/:id/sbom` returns `{ image, components, summary }`. Each component includes `licenses`,
+  `openFindings`, and a `vulnerabilities` breakdown by severity. An image with no SBOM returns an empty list
+  and `image.sbomGeneratedAt: null`.
+- `GET /api/images/:id/sbom/export` downloads a CycloneDX 1.5 JSON document (`<image>-<tag>.cdx.json`) with the
+  components and the image's **open** findings as `vulnerabilities` that reference them. It returns 404
+  (`SBOM_NOT_AVAILABLE`) when the image has no SBOM. A malformed id returns 400 (`INVALID_IMAGE_ID`) and an
+  unknown one 404 (`IMAGE_NOT_FOUND`).
+
+Exported licenses are mapped to an SPDX `id` when the value looks like one, to an `expression` when it contains
+`AND`, `OR`, or `WITH`, and to a free-text `name` otherwise. The simulated data is synthetic, and the export is
+not validated against the CycloneDX JSON schema. The summary and detail endpoints load their data in memory,
+which suits this MVP but needs pagination for large inventories.
+
 ### Errors and health
 
 All API errors have `{ "error": { "code": "...", "message": "...", "details": [...] } }`;
 `details` is only present for validation failures. Internal details are logged, not returned to clients.
 
-- 400: malformed JSON.
-- 404: unknown endpoint.
+- 400: malformed JSON or a malformed image id.
+- 404: unknown endpoint, image, or missing SBOM.
 - 409: concurrent unique-index conflict; retry the scan.
 - 413: body exceeds 1 MB.
-- 422: invalid report or conflicting duplicate findings.
+- 422: invalid report or SBOM, or conflicting duplicate findings or components.
 - 429: scan rate limit; honor `Retry-After`.
 - 503: database unavailable.
 - 500: unexpected failure.
@@ -289,6 +350,8 @@ Tests verify persisted API responses, severity breakdowns, compliance math, idem
 fixed/reopened lifecycle, snapshot resolution, concurrent rescans, duplicate identity, transaction rollback,
 invalid input, JSON errors, size limits, CORS headers, scan throttling, configuration errors,
 database-unavailable responses, and the actual server entry point starting and serving requests.
+SBOM tests cover generation, CycloneDX import and replacement, vulnerable-component matching, export
+structure, validation errors, and rollback when a component write fails.
 The root test command also runs frontend inventory/search/filter tests.
 Run only those tests with `npm test --workspace client`.
 

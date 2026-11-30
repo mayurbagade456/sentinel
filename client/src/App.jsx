@@ -5,12 +5,14 @@ import {
   Sun, TriangleAlert, X,
 } from 'lucide-react';
 import { loadDashboard, runScan } from './api.js';
+import Sbom from './Sbom.jsx';
 import { filterFindings, filterImages, severityTotals, SEVERITIES } from './inventory.js';
 
 const navigation = [
   { id: 'overview', title: 'Overview' },
   { id: 'images', title: 'Images' },
   { id: 'findings', title: 'Findings' },
+  { id: 'sbom', title: 'SBOM' },
   { id: 'help', title: 'Help' },
 ];
 
@@ -82,6 +84,7 @@ function Help() {
         <article><span>03</span><h3>Compliance score</h3><p>The percentage of images without open findings. This is an inventory indicator, not a certification. An empty inventory shows N/A.</p></article>
         <article><span>04</span><h3>Finding history</h3><p>Scans replace the image's finding snapshot. Missing findings become Fixed; recurring findings reopen. Use the resolution filter to see history.</p></article>
         <article><span>05</span><h3>Keeping data fresh</h3><p>The dashboard refreshes after a scan. Use Refresh to load changes made elsewhere. If the API is unavailable, the last loaded data stays visible with a warning.</p></article>
+        <article><span>06</span><h3>Bill of materials</h3><p>The SBOM lists the packages inside an image. A component is flagged when an open finding matches its name and version. Export it as CycloneDX 1.5 JSON.</p></article>
       </div>
     </section>
   );
@@ -205,7 +208,7 @@ export default function App() {
         {error && <div role="alert" className="notice error"><TriangleAlert size={18} /><span>{error}{data && ' Showing previously loaded data.'}</span><button onClick={() => refresh()} disabled={loading}>Retry</button></div>}
         {notice && <div role="status" className="notice success"><Check size={18} /><span>{notice}</span><button className="dismiss" onClick={() => setNotice('')} aria-label="Dismiss notification"><X size={17} /></button></div>}
 
-        {view === 'help' ? <Help /> : <>
+        {view === 'help' ? <Help /> : view === 'sbom' ? <Sbom images={images} refreshKey={updatedAt} /> : <>
           {view === 'overview' && <>
             <section aria-label="Security summary" className="summary">
               <article className="summary-item"><span className="summary-index">01 / INVENTORY</span><p className="summary-value">{metric('totalImages')}</p><h2>Scanned images</h2><Box className="summary-icon" size={20} aria-hidden="true" /></article>

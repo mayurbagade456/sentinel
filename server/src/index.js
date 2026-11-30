@@ -4,6 +4,7 @@ import { loadConfig } from './config.js';
 import { createApp } from './app.js';
 import { ContainerImage } from './models/ContainerImage.js';
 import { VulnerabilityFinding } from './models/VulnerabilityFinding.js';
+import { SbomComponent } from './models/SbomComponent.js';
 
 let logger = pino();
 let server;
@@ -17,7 +18,7 @@ try {
   if (!topology.setName && topology.msg !== 'isdbgrid') {
     throw new Error('MongoDB must be a replica set or sharded cluster for atomic scan transactions.');
   }
-  await Promise.all([ContainerImage.init(), VulnerabilityFinding.init()]);
+  await Promise.all([ContainerImage.init(), VulnerabilityFinding.init(), SbomComponent.init()]);
   mongoose.connection.on('error', (err) => logger.error({ err }, 'MongoDB connection error'));
   mongoose.connection.on('disconnected', () => logger.warn('MongoDB disconnected'));
 
