@@ -154,6 +154,13 @@ tbody tr:last-child td { border-bottom: 0; }
 .count-medium { background: var(--butter); color: var(--medium); }
 .count-low { background: var(--blue); color: var(--low); }
 .date-cell { white-space: nowrap; color: var(--muted); }
+.license-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }
+.license-row .section-label { margin-right: 4px; }
+.license-list { display: inline-flex; align-items: center; gap: 6px; }
+.license-chip { display: inline-flex; align-items: center; gap: 7px; padding: 5px 9px; border-radius: 7px; background: var(--lavender); color: var(--accent); font: 600 11px ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap; }
+.license-chip b { padding-left: 7px; border-left: 1px solid var(--border); font-weight: 700; }
+.license-more { color: var(--muted); font-size: 11px; font-weight: 650; }
+.export-button { min-height: 38px; padding-block: 8px; }
 .row-link { font-size: 11px; }
 .mono, .finding-id { font: 11px ui-monospace, SFMono-Regular, Consolas, monospace; }
 .finding-id { color: var(--accent); font-weight: 700; white-space: nowrap; }

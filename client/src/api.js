@@ -18,6 +18,7 @@ const image = z.object({
   tag: z.string(),
   lastScannedAt: z.iso.datetime(),
   securityStatus: z.enum(['Safe', 'Vulnerable', 'Critical']),
+  sbomGeneratedAt: z.iso.datetime().nullable().optional(),
   openFindings: z.number().int().nonnegative(),
   vulnerabilityBreakdown: z.object({
     Critical: z.number().int().nonnegative(),
@@ -74,4 +75,48 @@ export async function runScan(imageName, tag) {
     body: JSON.stringify({ imageName, tag }),
   });
   return validate(z.object({ openFindings: z.number().int().nonnegative(), simulated: z.boolean() }), body);
+}
+
+const count = z.number().int().nonnegative();
+const sbomComponent = z.object({
+  _id: z.string(),
+  name: z.string(),
+  version: z.string(),
+  type: z.string(),
+  purl: z.string(),
+  supplier: z.string(),
+  licenses: z.array(z.string()),
+  vulnerabilities: z.object({ Critical: count, High: count, Medium: count, Low: count }),
+  openFindings: count,
+});
+const sbomDetail = z.object({
+  image: z.object({
+    _id: z.string(), name: z.string(), tag: z.string(), sbomGeneratedAt: z.iso.datetime().nullable(),
+  }),
+  components: z.array(sbomComponent),
+  summary: z.object({ total: count, vulnerable: count, withoutLicense: count }),
+});
+const sbomSummary = z.object({
+  totalComponents: count,
+  uniqueComponents: count,
+  imagesWithSbom: count,
+  vulnerableComponents: count,
+  componentsWithoutLicense: count,
+  licenseCount: count,
+  topLicenses: z.array(z.object({ license: z.string(), count })),
+});
+
+export async function loadSbom(imageId, signal) {
+  const [summary, detail] = await Promise.all([
+    request('/sbom/summary', { signal }),
+    imageId ? request(`/images/${encodeURIComponent(imageId)}/sbom`, { signal }) : null,
+  ]);
+  return {
+    summary: validate(sbomSummary, summary),
+    detail: detail ? validate(sbomDetail, detail) : null,
+  };
+}
+
+export function exportSbom(imageId) {
+  return request(`/images/${encodeURIComponent(imageId)}/sbom/export`);
 }

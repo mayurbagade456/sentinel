@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import { z } from 'zod';
 import { ContainerImage } from './models/ContainerImage.js';
 import { VulnerabilityFinding } from './models/VulnerabilityFinding.js';
+import { SbomComponent } from './models/SbomComponent.js';
+import { cycloneDxSchema, normalizeSbom, simulatedSbom } from './sbom.js';
 import { HttpError } from './errors.js';
 
 const text = (max) => z.string().trim().min(1).max(max);
@@ -27,6 +29,7 @@ const scanSchema = z.object({
       Vulnerabilities: z.array(vulnerabilitySchema).max(2000).nullable().optional(),
     })).max(100),
   }).optional(),
+  sbom: cycloneDxSchema.optional(),
 }).strict();
 
 export function parseScanRequest(body) {
@@ -94,6 +97,9 @@ export async function ingestScan(input) {
   const simulated = !input.report;
   const report = input.report ?? simulatedReport(input.imageName, input.tag);
   const findings = normalizeReport(report);
+  // A supplied SBOM replaces the image's components; a simulated scan generates one;
+  // a report without an SBOM leaves the existing components untouched.
+  const components = input.sbom ? normalizeSbom(input.sbom) : simulated ? simulatedSbom() : null;
   const securityStatus = findings.some((finding) => finding.severity === 'Critical')
     ? 'Critical' : findings.length ? 'Vulnerable' : 'Safe';
   const scannedAt = new Date();
@@ -102,7 +108,7 @@ export async function ingestScan(input) {
     const savedImage = await ContainerImage.findOneAndUpdate(
       { name: input.imageName, tag: input.tag },
       {
-        $set: { securityStatus, lastScannedAt: scannedAt },
+        $set: { securityStatus, lastScannedAt: scannedAt, ...(components && { sbomGeneratedAt: scannedAt }) },
         $setOnInsert: { uploadedAt: scannedAt },
       },
       { upsert: true, new: true, runValidators: true, session },
@@ -132,6 +138,15 @@ export async function ingestScan(input) {
         },
       })), { session });
     }
+    if (components) {
+      await SbomComponent.deleteMany({ image: savedImage._id }, { session });
+      if (components.length) {
+        await SbomComponent.insertMany(
+          components.map((component) => ({ ...component, image: savedImage._id })),
+          { session },
+        );
+      }
+    }
     return savedImage;
   });
 
@@ -140,5 +155,6 @@ export async function ingestScan(input) {
     scannedAt,
     simulated,
     openFindings: findings.length,
+    sbomComponents: components ? components.length : null,
   };
 }

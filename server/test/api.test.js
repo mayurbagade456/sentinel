@@ -11,6 +11,7 @@ import pino from 'pino';
 import { createApp } from '../src/app.js';
 import { ContainerImage } from '../src/models/ContainerImage.js';
 import { VulnerabilityFinding } from '../src/models/VulnerabilityFinding.js';
+import { SbomComponent } from '../src/models/SbomComponent.js';
 import { simulatedReport } from '../src/scan.js';
 import { loadConfig } from '../src/config.js';
 
@@ -20,11 +21,12 @@ let app;
 before(async () => {
   replicaSet = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
   await mongoose.connect(replicaSet.getUri('portal_test'));
-  await Promise.all([ContainerImage.init(), VulnerabilityFinding.init()]);
+  await Promise.all([ContainerImage.init(), VulnerabilityFinding.init(), SbomComponent.init()]);
   app = createApp({ CLIENT_ORIGIN: 'http://localhost:5173', SCAN_RATE_LIMIT: 100 }, pino({ level: 'silent' }));
 }, { timeout: 120_000 });
 
 beforeEach(async () => {
+  await SbomComponent.deleteMany({});
   await VulnerabilityFinding.deleteMany({});
   await ContainerImage.deleteMany({});
 });
@@ -172,6 +174,147 @@ test('failed database write rolls back image status and resolution changes', asy
     assert.equal(result.body.error.code, 'INTERNAL_ERROR');
     assert.equal((await ContainerImage.findOne()).securityStatus, 'Critical');
     assert.equal(await VulnerabilityFinding.countDocuments({ resolutionStatus: 'Open' }), 3);
+  } finally {
+    await mongoose.connection.db.command({ collMod: collection, validator: {} });
+  }
+});
+
+const sbomOf = (components) => ({ bomFormat: 'CycloneDX', specVersion: '1.5', components });
+const sbomDetail = async (id) => (await request(app).get(`/api/images/${id}/sbom`).expect(200)).body;
+
+test('simulated scan generates an SBOM whose vulnerable components match open findings', async () => {
+  const result = await scan().expect(200);
+  assert.equal(result.body.sbomComponents, 8);
+  assert.ok(result.body.image.sbomGeneratedAt);
+
+  const detail = await sbomDetail(result.body.image._id);
+  assert.deepEqual(detail.summary, { total: 8, vulnerable: 3, withoutLicense: 1 });
+  assert.equal(detail.image.name, 'ubi9');
+  const openssl = detail.components.find((component) => component.name === 'openssl');
+  assert.deepEqual(openssl.vulnerabilities, { Critical: 1, High: 0, Medium: 0, Low: 0 });
+  assert.equal(openssl.openFindings, 1);
+  assert.deepEqual(detail.components.find((component) => component.name === 'internal-agent').licenses, []);
+
+  const summary = await request(app).get('/api/sbom/summary').expect(200);
+  assert.deepEqual({ ...summary.body, topLicenses: undefined }, {
+    totalComponents: 8, uniqueComponents: 8, imagesWithSbom: 1, vulnerableComponents: 3,
+    componentsWithoutLicense: 1, licenseCount: 7, topLicenses: undefined,
+  });
+  assert.equal(summary.body.topLicenses.length, 5);
+});
+
+test('a report without an SBOM keeps existing components but clears fixed vulnerabilities', async () => {
+  const first = await scan().expect(200);
+  await scan({ report: { Results: [] } }).expect(200);
+  const detail = await sbomDetail(first.body.image._id);
+  assert.deepEqual(detail.summary, { total: 8, vulnerable: 0, withoutLicense: 1 });
+});
+
+test('a supplied CycloneDX SBOM replaces components, normalizes licenses and matches by name and version', async () => {
+  const bom = sbomOf([
+    { type: 'library', name: 'openssl', version: '3.0.0', purl: 'pkg:rpm/ubi/openssl@3.0.0', supplier: { name: 'OpenSSL' }, licenses: [{ license: { id: 'Apache-2.0' } }] },
+    { type: 'library', name: 'openssl', version: '3.0.1', licenses: [{ expression: 'MIT OR Apache-2.0' }] },
+    { type: 'library', name: 'vendored', licenses: [{ license: { name: 'Acme Commercial License' } }] },
+    { type: 'library', name: 'vendored', licenses: [{ license: { name: 'Acme Commercial License' } }] },
+  ]);
+  const imported = await scan({ report: simulatedReport('ubi9', 'latest'), sbom: bom }).expect(200);
+  assert.equal(imported.body.simulated, false);
+  assert.equal(imported.body.sbomComponents, 3);
+  let detail = await sbomDetail(imported.body.image._id);
+  assert.deepEqual(detail.summary, { total: 3, vulnerable: 1, withoutLicense: 0 });
+  const byVersion = Object.fromEntries(detail.components.filter((c) => c.name === 'openssl').map((c) => [c.version, c]));
+  assert.equal(byVersion['3.0.0'].openFindings, 1);
+  assert.equal(byVersion['3.0.1'].openFindings, 0);
+  assert.equal(byVersion['3.0.0'].supplier, 'OpenSSL');
+  assert.deepEqual(byVersion['3.0.1'].licenses, ['MIT OR Apache-2.0']);
+  assert.equal(detail.components.find((component) => component.name === 'vendored').version, '');
+
+  await scan({ report: { Results: [] }, sbom: sbomOf([{ type: 'application', name: 'only' }]) }).expect(200);
+  detail = await sbomDetail(imported.body.image._id);
+  assert.deepEqual(detail.components.map((component) => component.name), ['only']);
+});
+
+test('invalid or conflicting SBOMs are rejected without altering stored state', async () => {
+  const first = await scan().expect(200);
+  const component = { type: 'library', name: 'pkg', version: '1' };
+  const invalid = [
+    { sbom: { bomFormat: 'SPDX', specVersion: '1.5', components: [] } },
+    { sbom: { bomFormat: 'CycloneDX', specVersion: 'x', components: [] } },
+    { sbom: sbomOf([{ type: 'gadget', name: 'pkg' }]) },
+    { sbom: sbomOf([{ type: 'library', name: '' }]) },
+    { sbom: sbomOf([{ ...component, licenses: [{ license: {} }] }]) },
+  ];
+  for (const body of invalid) {
+    const result = await scan(body).expect(422);
+    assert.equal(result.body.error.code, 'VALIDATION_ERROR');
+  }
+  const conflict = await scan({ sbom: sbomOf([component, { ...component, type: 'application' }]) }).expect(422);
+  assert.equal(conflict.body.error.code, 'CONFLICTING_COMPONENTS');
+  assert.equal((await sbomDetail(first.body.image._id)).summary.total, 8);
+});
+
+test('CycloneDX export contains components and open vulnerabilities that reference them', async () => {
+  const first = await scan().expect(200);
+  const response = await request(app).get(`/api/images/${first.body.image._id}/sbom/export`).expect(200);
+  assert.match(response.headers['content-disposition'], /attachment; filename="ubi9-latest\.cdx\.json"/);
+  const bom = response.body;
+  assert.equal(bom.bomFormat, 'CycloneDX');
+  assert.equal(bom.specVersion, '1.5');
+  assert.match(bom.serialNumber, /^urn:uuid:[0-9a-f-]{36}$/);
+  assert.deepEqual(
+    { name: bom.metadata.component.name, version: bom.metadata.component.version, type: bom.metadata.component.type },
+    { name: 'ubi9', version: 'latest', type: 'container' },
+  );
+  assert.equal(bom.components.length, 8);
+  const refs = new Set(bom.components.map((component) => component['bom-ref']));
+  assert.equal(refs.size, 8);
+  assert.equal(bom.vulnerabilities.length, 3);
+  assert.ok(bom.vulnerabilities.every((vulnerability) => refs.has(vulnerability.affects[0].ref)));
+  const critical = bom.vulnerabilities.find((vulnerability) => vulnerability.id === 'CVE-2024-1234');
+  assert.deepEqual(critical.ratings, [{ severity: 'critical' }]);
+  assert.equal(critical.recommendation, 'Upgrade to 3.0.14');
+  const agent = bom.components.find((component) => component.name === 'internal-agent');
+  assert.equal(agent.licenses, undefined);
+  assert.deepEqual(bom.components.find((component) => component.name === 'glibc').licenses, [{ license: { id: 'LGPL-2.1-or-later' } }]);
+
+  await scan({ report: { Results: [] } }).expect(200);
+  const afterFix = await request(app).get(`/api/images/${first.body.image._id}/sbom/export`).expect(200);
+  assert.deepEqual(afterFix.body.vulnerabilities, []);
+});
+
+test('SBOM endpoints report missing SBOMs, unknown images, and malformed ids explicitly', async () => {
+  const noSbom = await scan({ report: { Results: [] } }).expect(200);
+  const id = noSbom.body.image._id;
+  const detail = await sbomDetail(id);
+  assert.deepEqual(detail.components, []);
+  assert.equal(detail.image.sbomGeneratedAt, null);
+  const unavailable = await request(app).get(`/api/images/${id}/sbom/export`).expect(404);
+  assert.equal(unavailable.body.error.code, 'SBOM_NOT_AVAILABLE');
+  const unknown = await request(app).get('/api/images/aaaaaaaaaaaaaaaaaaaaaaaa/sbom').expect(404);
+  assert.equal(unknown.body.error.code, 'IMAGE_NOT_FOUND');
+  const malformed = await request(app).get('/api/images/not-an-id/sbom/export').expect(400);
+  assert.equal(malformed.body.error.code, 'INVALID_IMAGE_ID');
+  const empty = await request(app).get('/api/sbom/summary').expect(200);
+  assert.equal(empty.body.totalComponents, 0);
+});
+
+test('a failed component write rolls back findings, image status, and the previous SBOM', async () => {
+  const first = await scan().expect(200);
+  const collection = SbomComponent.collection.name;
+  await mongoose.connection.db.command({
+    collMod: collection,
+    validator: { name: { $ne: 'reject-sbom' } },
+    validationLevel: 'strict',
+    validationAction: 'error',
+  });
+  try {
+    const result = await scan({
+      report: { Results: [] }, sbom: sbomOf([{ type: 'library', name: 'reject-sbom', version: '1' }]),
+    }).expect(500);
+    assert.equal(result.body.error.code, 'INTERNAL_ERROR');
+    assert.equal((await ContainerImage.findOne()).securityStatus, 'Critical');
+    assert.equal(await VulnerabilityFinding.countDocuments({ resolutionStatus: 'Open' }), 3);
+    assert.equal((await sbomDetail(first.body.image._id)).summary.total, 8);
   } finally {
     await mongoose.connection.db.command({ collMod: collection, validator: {} });
   }

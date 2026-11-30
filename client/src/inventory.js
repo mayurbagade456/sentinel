@@ -20,6 +20,18 @@ export function filterFindings(images, search, severity, resolution) {
       || a.cveId.localeCompare(b.cveId));
 }
 
+export function filterComponents(components, search, filter) {
+  const query = search.trim().toLowerCase();
+  return components.filter((component) =>
+    [component.name, component.version, component.purl, component.supplier, ...component.licenses]
+      .some((value) => value.toLowerCase().includes(query))
+    && (filter === 'All'
+      || (filter === 'Vulnerable' && component.openFindings > 0)
+      || (filter === 'No license' && component.licenses.length === 0)))
+    .sort((a, b) => b.openFindings - a.openFindings || a.name.localeCompare(b.name)
+      || a.version.localeCompare(b.version));
+}
+
 export function severityTotals(images) {
   return Object.fromEntries(SEVERITIES.map((severity) => [
     severity, images.reduce((sum, image) => sum + image.vulnerabilityBreakdown[severity], 0),

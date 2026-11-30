@@ -7,6 +7,7 @@ import mongoose from 'mongoose';
 import { errorHandler, HttpError } from './errors.js';
 import { listImages, dashboardStats } from './dashboard.js';
 import { parseScanRequest, ingestScan } from './scan.js';
+import { exportCycloneDx, imageSbom, sbomSummary } from './sbom.js';
 
 export function createApp(config, logger) {
   const app = express();
@@ -34,6 +35,18 @@ export function createApp(config, logger) {
   });
   app.get('/api/images', async (req, res) => {
     res.json({ images: await listImages() });
+  });
+  app.get('/api/sbom/summary', async (req, res) => {
+    res.json(await sbomSummary());
+  });
+  app.get('/api/images/:id/sbom', async (req, res) => {
+    res.json(await imageSbom(req.params.id));
+  });
+  app.get('/api/images/:id/sbom/export', async (req, res) => {
+    const bom = await exportCycloneDx(req.params.id);
+    const label = `${bom.metadata.component.name}-${bom.metadata.component.version}`.replace(/[^\w.-]+/g, '_');
+    res.set('Content-Disposition', `attachment; filename="${label}.cdx.json"`);
+    res.json(bom);
   });
   app.post('/api/scan/simulate', rateLimit({
     windowMs: 60_000,
