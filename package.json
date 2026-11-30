@@ -1,0 +1,15 @@
+{
+  "name": "container-security-portal",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": ["server", "client"],
+  "scripts": {
+    "dev:server": "npm run dev --workspace server",
+    "start:server": "npm start --workspace server",
+    "dev:client": "npm run dev --workspace client",
+    "build:client": "npm run build --workspace client",
+    "preview:client": "npm run preview --workspace client",
+    "test": "npm test --workspaces"
+  },
+  "engines": { "node": ">=22.12.0" }
+}

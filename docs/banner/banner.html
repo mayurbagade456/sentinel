@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Sentinel banner</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1600px; height: 640px; overflow: hidden; background: #f5f2ee; }
+  body { position: relative; font-family: "Segoe UI", system-ui, sans-serif; color: #302f39; }
+
+  .panel { position: absolute; left: 700px; top: 0; width: 900px; height: 640px; background: #e8e1ed; }
+  .shot { position: absolute; width: 720px; height: 394px; border-radius: 16px; border: 1px solid #cfc6d8; overflow: hidden; background: #f5f2ee; box-shadow: 0 28px 60px #4a3d5c30; }
+  /* Crop the empty page margins so the interface stays legible at banner size. */
+  .shot img { display: block; width: 993px; height: auto; margin-left: -138px; }
+  .shot.back { left: 860px; top: 54px; }
+  .shot.front { left: 730px; top: 214px; height: 326px; }
+
+  .copy { position: absolute; left: 84px; top: 0; width: 570px; height: 640px; display: flex; flex-direction: column; justify-content: center; }
+  .brand { display: flex; align-items: center; gap: 22px; }
+  .mark { width: 78px; height: 78px; display: grid; place-items: center; border-radius: 24px 24px 24px 7px; background: #e8e1ed; color: #625476; }
+  .wordmark { font-size: 100px; line-height: 1; font-weight: 700; letter-spacing: -0.065em; }
+  .wordmark span { color: #625476; }
+  .tagline { margin-top: 30px; font-size: 27px; line-height: 1.35; color: #716e79; max-width: 500px; }
+  .stack { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 34px; }
+  .stack span { padding: 9px 16px; border-radius: 10px; border: 1px solid #dedad4; background: #fffcf8; font-size: 15px; font-weight: 600; color: #302f39; }
+  .tiles { display: flex; gap: 10px; margin-top: 46px; }
+  .tile { width: 124px; padding: 14px 16px; border-radius: 14px; }
+  .tile small { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 700; }
+  .tile small i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .tile b { display: block; margin-top: 12px; font-size: 30px; line-height: 1; font-weight: 650; }
+  .critical { background: #f4e0df; color: #934852; }
+  .high { background: #f4e4d8; color: #8c4d33; }
+  .medium { background: #f3edcf; color: #756023; }
+  .low { background: #ddeaf0; color: #3f627c; }
+</style>
+</head>
+<body>
+  <div class="panel"></div>
+  <div class="shot back"><img src="../assets/findings-light.png" alt="" /></div>
+  <div class="shot front"><img src="../assets/overview-light.png" alt="" /></div>
+
+  <div class="copy">
+    <div class="brand">
+      <div class="mark">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
+      </div>
+      <div class="wordmark">sentinel<span>.</span></div>
+    </div>
+    <p class="tagline">Container security &amp; vulnerability management dashboard</p>
+    <div class="stack"><span>React</span><span>Tailwind CSS</span><span>Node.js</span><span>Express</span><span>MongoDB</span></div>
+    <div class="tiles">
+      <div class="tile critical"><small><i></i>Critical</small><b>2</b></div>
+      <div class="tile high"><small><i></i>High</small><b>2</b></div>
+      <div class="tile medium"><small><i></i>Medium</small><b>2</b></div>
+      <div class="tile low"><small><i></i>Low</small><b>0</b></div>
+    </div>
+  </div>
+</body>
+</html>
